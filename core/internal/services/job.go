@@ -96,7 +96,8 @@ func (s *JobStore) cleanup() {
 	}
 }
 
-// Latest returns the most recently started job.
+// Latest returns a copy of the most recently started job, because a running
+// test keeps updating the stored one.
 func (s *JobStore) Latest() (*Job, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -106,5 +107,9 @@ func (s *JobStore) Latest() (*Job, bool) {
 			latest = j
 		}
 	}
-	return latest, latest != nil
+	if latest == nil {
+		return nil, false
+	}
+	job := *latest
+	return &job, true
 }

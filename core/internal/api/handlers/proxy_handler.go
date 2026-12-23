@@ -478,7 +478,7 @@ func (h *ProxyHandler) BulkTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"job_id": job.ID,
 		"total":  tested,
-		"status": job.Status,
+		"status": services.JobPending,
 	})
 }
 
