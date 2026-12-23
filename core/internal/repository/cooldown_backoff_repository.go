@@ -10,17 +10,18 @@ import (
 )
 
 // BackoffScopeCooldown advances the failure streak independently of session
-// bindings. The fourth invalidation excludes the proxy until reactivated.
-func (r *ProxyRepository) BackoffScopeCooldown(ctx context.Context, id int, scope string, base time.Duration, reason string) (*models.Proxy, models.ProxyScopeCooldown, error) {
-	p, state, err := r.backoffCooldown(ctx, id, scope, base, reason, false)
+// bindings. The fourth invalidation lasts a day, or with exclude lasts until the
+// proxy is reactivated.
+func (r *ProxyRepository) BackoffScopeCooldown(ctx context.Context, id int, scope string, base time.Duration, reason string, exclude bool) (*models.Proxy, models.ProxyScopeCooldown, error) {
+	p, state, err := r.backoffCooldown(ctx, id, scope, base, reason, exclude, false)
 	return p, models.ProxyScopeCooldown{
 		ProxyID: id, Scope: scope, CooldownUntil: state.until, Reason: reason,
 		FailureCount: state.failures, Invalid: state.invalid,
 	}, err
 }
 
-func (r *ProxyRepository) BackoffDomainCooldown(ctx context.Context, id int, domain string, base time.Duration, reason string) (*models.Proxy, models.ProxyDomainCooldown, error) {
-	p, state, err := r.backoffCooldown(ctx, id, domain, base, reason, true)
+func (r *ProxyRepository) BackoffDomainCooldown(ctx context.Context, id int, domain string, base time.Duration, reason string, exclude bool) (*models.Proxy, models.ProxyDomainCooldown, error) {
+	p, state, err := r.backoffCooldown(ctx, id, domain, base, reason, exclude, true)
 	return p, models.ProxyDomainCooldown{
 		ProxyID: id, Domain: domain, CooldownUntil: state.until, Reason: &reason,
 		FailureCount: state.failures, Invalid: state.invalid,
@@ -44,7 +45,7 @@ func cooldownTable(domain bool) (string, string) {
 	return "proxy_scope_cooldowns", "scope"
 }
 
-func (r *ProxyRepository) backoffCooldown(ctx context.Context, id int, scope string, base time.Duration, reason string, domain bool) (*models.Proxy, cooldownBackoff, error) {
+func (r *ProxyRepository) backoffCooldown(ctx context.Context, id int, scope string, base time.Duration, reason string, exclude, domain bool) (*models.Proxy, cooldownBackoff, error) {
 	var p models.Proxy
 	var state cooldownBackoff
 	if base <= 0 {
@@ -59,8 +60,10 @@ func (r *ProxyRepository) backoffCooldown(ctx context.Context, id int, scope str
 			SELECT id, $2, NOW() + $3 * INTERVAL '1 second', $4, 1, FALSE FROM target
 			ON CONFLICT (proxy_id, %[2]s) DO UPDATE SET
 				failure_count = LEAST((%[3]s) + 1, 4),
-				invalid = c.invalid OR (%[3]s) >= 3,
-				cooldown_until = CASE WHEN c.invalid OR (%[3]s) >= 3 THEN NOW()
+				invalid = c.invalid OR ($5 AND (%[3]s) >= 3),
+				cooldown_until = CASE
+					WHEN c.invalid OR ($5 AND (%[3]s) >= 3) THEN NOW()
+					WHEN (%[3]s) >= 3 THEN NOW() + INTERVAL '1 day'
 					ELSE NOW() + ($3 * INTERVAL '1 second') * power(2, (%[3]s)) END,
 				reason = EXCLUDED.reason, recovery_after = NULL
 			RETURNING cooldown_until, failure_count, invalid
@@ -68,7 +71,7 @@ func (r *ProxyRepository) backoffCooldown(ctx context.Context, id int, scope str
 		SELECT target.id, address, protocol, status, cooldown_until, failure_count, invalid
 		FROM target CROSS JOIN upsert
 	`, table, column, "CASE WHEN c.recovery_after <= NOW() AND NOT c.invalid THEN 0 ELSE c.failure_count END")
-	err := r.db.Pool.QueryRow(ctx, query, id, scope, base.Seconds(), reason).Scan(
+	err := r.db.Pool.QueryRow(ctx, query, id, scope, base.Seconds(), reason, exclude).Scan(
 		&p.ID, &p.Address, &p.Protocol, &p.Status, &state.until, &state.failures, &state.invalid,
 	)
 	if err == pgx.ErrNoRows {

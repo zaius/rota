@@ -58,7 +58,9 @@ A session on a residential gateway sets no cooldown, whatever the options. Its e
 
 ### Backoff
 
-Repeated session invalidations of the same proxy for the same scope or domain last 1×, 2×, then 4× `minutes`. The fourth excludes the proxy from that scope or domain until it is reactivated. Sending `minutes: 360` each time gives 6h, 12h, 24h, then excluded. The response reports `failure_count` and `invalid`. For an exclusion, `invalid` is `true` and `cooldown_until` is `null`.
+Repeated session invalidations of the same proxy for the same scope or domain last 1×, 2×, then 4× `minutes`. The fourth and later ones last a day. Sending `minutes: 30` each time gives 30m, 1h, 2h, then 24h.
+
+For a target whose bans never lift, send `"exclude": true`. The fourth invalidation then excludes the proxy from that scope or domain until it is reactivated. The response reports `failure_count` and `invalid`. For an exclusion, `invalid` is `true` and `cooldown_until` is `null`.
 
 A streak resets once the client stops invalidating. The first session request through the proxy after its cooldown starts a grace period of one session TTL. An invalidation during the grace period extends the streak, and the streak resets if the period ends without one. A proxy that gets no session traffic after its cooldown keeps its streak. Rota ignores status codes here, so this works through opaque HTTPS tunnels too.
 

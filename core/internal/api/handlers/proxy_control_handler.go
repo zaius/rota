@@ -137,6 +137,8 @@ type invalidateBody struct {
 	Reason  string `json:"reason"`
 	Domain  string `json:"domain"`
 	Global  bool   `json:"global"`
+	// Exclude makes a session backoff's fourth invalidation last until reactivated.
+	Exclude bool `json:"exclude"`
 
 	// Set from the selected binding, never directly from JSON. The request's
 	// scope field filters bindings; it does not name an arbitrary cooldown.
@@ -172,7 +174,7 @@ func (h *ProxyControlHandler) applyInvalidation(ctx context.Context, id int, bod
 	}
 	d := time.Duration(body.Minutes) * time.Minute
 	if body.cooldownScope != "" {
-		p, cooldown, err := h.proxyRepo.BackoffScopeCooldown(ctx, id, body.cooldownScope, d, body.Reason)
+		p, cooldown, err := h.proxyRepo.BackoffScopeCooldown(ctx, id, body.cooldownScope, d, body.Reason, body.Exclude)
 		if err != nil {
 			h.logger.Error("failed to invalidate proxy for scope", "id", id, "scope", body.cooldownScope, "error", err)
 			return nil, http.StatusInternalServerError, "failed to invalidate proxy"
@@ -200,7 +202,7 @@ func (h *ProxyControlHandler) applyInvalidation(ctx context.Context, id int, bod
 		var cooldown models.ProxyDomainCooldown
 		var err error
 		if body.sessionBackoff {
-			proxyObj, cooldown, err = h.proxyRepo.BackoffDomainCooldown(ctx, id, domain, d, body.Reason)
+			proxyObj, cooldown, err = h.proxyRepo.BackoffDomainCooldown(ctx, id, domain, d, body.Reason, body.Exclude)
 		} else {
 			proxyObj, cooldown, err = h.proxyRepo.SetDomainCooldown(ctx, id, domain, until, body.Reason)
 		}
