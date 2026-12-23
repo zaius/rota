@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -244,16 +245,52 @@ func (r *Rotator) recordAttempt(client string, p *models.Proxy, url, method stri
 	r.record(record)
 }
 
-// SendWithRetry forwards an HTTP request, trying a fresh proxy on each attempt.
+// attemptBody lends the request body to one attempt. It ignores the
+// transport's Close, so an attempt that fails before reading the body leaves it
+// whole for the next one.
+type attemptBody struct {
+	io.Reader
+	state atomic.Int32
+}
+
+const (
+	bodyUnread = iota
+	bodyRead
+	bodyReclaimed
+)
+
+func (b *attemptBody) Read(p []byte) (int, error) {
+	b.state.CompareAndSwap(bodyUnread, bodyRead)
+	if b.state.Load() == bodyReclaimed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *attemptBody) Close() error { return nil }
+
+// reclaim takes an unread body back, failing if the attempt read any of it. The
+// transport can outlive its failed attempt, so later reads through b fail
+// rather than steal from the next attempt.
+func (b *attemptBody) reclaim() bool {
+	return b.state.CompareAndSwap(bodyUnread, bodyReclaimed)
+}
+
+// SendWithRetry forwards an HTTP request, trying a fresh proxy on each attempt
+// until one has read some of the request body.
 func (r *Rotator) SendWithRetry(req *http.Request, ctx context.Context) (*http.Response, int, error) {
 	client := routeFrom(ctx).Client
 	followRedirect := r.settings.Load().FollowRedirect
 	tried := make(map[int]bool)
 
+	var body *attemptBody
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := clientRequestAbort(req, ctx, nil); err != nil {
 			return nil, 0, err
+		}
+		if body != nil && !body.reclaim() {
+			return nil, 0, fmt.Errorf("request body already sent, not retrying: %w", lastErr)
 		}
 		p, exit, err := r.pick(ctx, tried)
 		if err != nil {
@@ -302,6 +339,10 @@ func (r *Rotator) SendWithRetry(req *http.Request, ctx context.Context) (*http.R
 
 		cloned := req.Clone(ctx)
 		cloned.RequestURI = ""
+		if req.Body != nil && req.Body != http.NoBody {
+			body = &attemptBody{Reader: req.Body}
+			cloned.Body = body
+		}
 
 		resp, err := httpClient.Do(cloned)
 		if err != nil {

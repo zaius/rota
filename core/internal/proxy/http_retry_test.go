@@ -153,3 +153,60 @@ func TestSendWithRetry_UpstreamTimeoutStillRetriesAndChargesProxy(t *testing.T) 
 		t.Fatalf("incorrect timeout/retry accounting: %+v", records)
 	}
 }
+
+// Regression: a failed attempt closed or consumed the request body, so every
+// retry sent a broken request and struck a healthy proxy.
+func TestSendWithRetry_RequestBody(t *testing.T) {
+	refusing := httptest.NewServer(nil)
+	refusing.Close()
+	rejecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body) //nolint:errcheck
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	defer rejecting.Close()
+
+	for name, tc := range map[string]struct {
+		firstProxy *httptest.Server
+		wantBody   string // what the second proxy receives
+		wantStatus int
+	}{
+		"retries an unread body":      {refusing, "hello", http.StatusOK},
+		"does not retry a spent body": {rejecting, "", http.StatusBadGateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				got = string(body)
+			}))
+			defer healthy.Close()
+			first := &models.Proxy{ID: 1, Protocol: "http", Address: tc.firstProxy.Listener.Addr().String()}
+			second := &models.Proxy{ID: 2, Protocol: "http", Address: healthy.Listener.Addr().String()}
+			t.Cleanup(ClearTransportCache)
+			r := newTestRotator(t, first, second)
+
+			// Only a real server's request body fails reads after Close.
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				req.URL.Scheme, req.URL.Host = "http", "example.com"
+				resp, _, err := r.SendWithRetry(req, req.Context())
+				if err != nil {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				resp.Body.Close()
+			}))
+			defer front.Close()
+			resp, err := http.Post(front.URL, "text/plain", strings.NewReader("hello"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus || got != tc.wantBody {
+				t.Errorf("status=%d, second proxy got body %q", resp.StatusCode, got)
+			}
+			if r.failCounts[1] != 1 || r.failCounts[2] != 0 {
+				t.Errorf("strikes: %v, want only proxy 1", r.failCounts)
+			}
+		})
+	}
+}
