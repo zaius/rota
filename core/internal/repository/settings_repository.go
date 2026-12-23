@@ -69,6 +69,9 @@ func (r *SettingsRepository) GetAll(ctx context.Context) (*models.Settings, erro
 
 		settingsMap[key] = value
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read settings: %w", err)
+	}
 
 	// Convert map to Settings struct
 	return r.mapToSettings(settingsMap)

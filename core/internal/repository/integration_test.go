@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/zaius/rota/core/internal/config"
 	"github.com/zaius/rota/core/internal/database"
@@ -114,5 +115,35 @@ func TestIntegration_SetHealthy(t *testing.T) {
 		if want := map[bool]string{false: "failed", true: "active"}[healthy]; status != want {
 			t.Fatalf("SetHealthy(%v): status=%q, want %q", healthy, status, want)
 		}
+	}
+}
+
+// Regression: a failed read came back as an empty result without an error, so a
+// refresh emptied the rotation and a settings save wrote defaults over stored
+// values. pgx reports query errors only through rows.Err in exec mode.
+func TestIntegration_FailedReadReturnsError(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `LOCK TABLE proxies, proxy_sources, settings`); err != nil {
+		t.Fatal(err)
+	}
+
+	proxies, sources := NewProxyRepository(db), NewSourceRepository(db)
+	for name, read := range map[string]func(context.Context) error{
+		"selectable proxies": func(ctx context.Context) error { _, err := proxies.ListSelectable(ctx); return err },
+		"sources":            func(ctx context.Context) error { _, err := sources.List(ctx); return err },
+		"due sources":        func(ctx context.Context) error { _, err := sources.GetDueForFetch(ctx); return err },
+		"settings":           func(ctx context.Context) error { _, err := NewSettingsRepository(db).GetAll(ctx); return err },
+	} {
+		readCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		if err := read(readCtx); err == nil {
+			t.Errorf("%s: a read that timed out returned no error", name)
+		}
+		cancel()
 	}
 }

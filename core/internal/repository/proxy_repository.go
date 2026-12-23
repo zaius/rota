@@ -177,7 +177,7 @@ func (r *ProxyRepository) List(ctx context.Context, page, limit int, filter mode
 		})
 	}
 
-	return proxies, total, nil
+	return proxies, total, rows.Err()
 }
 
 // GetByID retrieves a proxy by ID
@@ -631,7 +631,7 @@ func scanProxies(rows pgx.Rows) ([]*models.Proxy, error) {
 		}
 		proxies = append(proxies, &p)
 	}
-	return proxies, nil
+	return proxies, rows.Err()
 }
 
 const proxyFullColumns = `

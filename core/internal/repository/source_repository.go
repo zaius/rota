@@ -64,7 +64,7 @@ func (r *SourceRepository) List(ctx context.Context) ([]models.ProxySource, erro
 	if sources == nil {
 		sources = []models.ProxySource{}
 	}
-	return sources, nil
+	return sources, rows.Err()
 }
 
 // GetByID returns a source by ID
@@ -223,5 +223,5 @@ func (r *SourceRepository) GetDueForFetch(ctx context.Context) ([]models.ProxySo
 		}
 		sources = append(sources, s)
 	}
-	return sources, nil
+	return sources, rows.Err()
 }
