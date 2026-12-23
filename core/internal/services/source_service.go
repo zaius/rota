@@ -168,7 +168,7 @@ func (s *SourceService) fetchAndImport(ctx context.Context, src *models.ProxySou
 		addresses = append(addresses, p.Address)
 	}
 
-	created, _ := s.bulkUpsert(ctx, requests)
+	created, saveErr := s.bulkUpsert(ctx, requests)
 
 	// Stamp every address present in this fetch as "last seen now" so the
 	// soft-cleanup cron knows they're still live.
@@ -191,24 +191,30 @@ func (s *SourceService) fetchAndImport(ctx context.Context, src *models.ProxySou
 	// Enrich geo data in the background
 	go s.enrichGeo(context.Background(), addresses)
 
-	return created, total, nil
+	return created, total, saveErr
 }
 
-// bulkUpsert upserts proxies. Returns (created, failed).
-// Uses Upsert so that username/password from the list update existing entries.
-func (s *SourceService) bulkUpsert(ctx context.Context, proxies []models.CreateProxyRequest) (int, int) {
-	created := 0
-	failed := 0
+// bulkUpsert creates the proxies, updating the credentials of existing ones, and
+// returns how many are new. One bad row doesn't stop the rest: the error counts
+// the rows that failed and gives the first cause.
+func (s *SourceService) bulkUpsert(ctx context.Context, proxies []models.CreateProxyRequest) (int, error) {
+	created, failed := 0, 0
+	var firstErr error
 	for _, req := range proxies {
 		_, status, err := s.proxyRepo.Upsert(ctx, req)
 		if err != nil {
 			failed++
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", req.Address, err)
+			}
 		} else if status == "created" {
 			created++
 		}
-		// "updated" counts neither as created nor failed — it's an update
 	}
-	return created, failed
+	if firstErr != nil {
+		return created, fmt.Errorf("%d of %d proxies failed to save, first %w", failed, len(proxies), firstErr)
+	}
+	return created, nil
 }
 
 // enrichGeo fetches geo data for the given addresses and updates the DB.
