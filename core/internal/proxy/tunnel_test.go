@@ -157,7 +157,7 @@ func tcpPipe(t *testing.T) (net.Conn, net.Conn) {
 }
 
 // shutdownConn must end a tunnel whose copy loops are blocked waiting on idle
-// sockets. On Linux that is the splice pump, where Close would block instead.
+// sockets.
 func TestBidirectionalCopy_ShutdownEndsIdleTunnel(t *testing.T) {
 	clientConn, proxyClientSide := tcpPipe(t)
 	upstreamConn, proxyUpstreamSide := tcpPipe(t)

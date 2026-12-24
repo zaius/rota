@@ -98,8 +98,8 @@ func (t trafficReader) Read(b []byte) (int, error) {
 }
 
 // shutdownConn ends both directions of c so the goroutines copying through it
-// return. It shuts a raw TCP socket down rather than closing it: the splice
-// pump polls the fd itself, and Close would wait until that poll next woke.
+// return. It shuts a raw TCP socket down rather than closing it, so a blocked
+// read ends with EOF instead of an error.
 func shutdownConn(c net.Conn) {
 	if tc, ok := c.(*net.TCPConn); ok {
 		tc.CloseRead()  //nolint:errcheck
