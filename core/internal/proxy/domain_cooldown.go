@@ -112,18 +112,12 @@ func (m *DomainCooldownManager) ClearProxy(proxyID int) int {
 // host. host must already be normalized (lowercase, no port) — the proxy
 // router does this once per request before it lands in the context.
 func (m *DomainCooldownManager) IsCooled(proxyID int, host string) bool {
-	if host == "" {
-		return false
-	}
 	now := time.Now()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	byDomain, ok := m.entries[proxyID]
-	if !ok {
-		return false
-	}
-	for domain, e := range byDomain {
-		if (e.Invalid || e.CooldownUntil.After(now)) && hostMatchesDomain(host, domain) {
+	byDomain := m.entries[proxyID]
+	for domain := host; domain != ""; _, domain, _ = strings.Cut(domain, ".") {
+		if e, ok := byDomain[domain]; ok && (e.Invalid || e.CooldownUntil.After(now)) {
 			return true
 		}
 	}

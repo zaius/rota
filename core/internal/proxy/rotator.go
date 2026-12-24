@@ -119,18 +119,20 @@ func (r *Rotator) pick(ctx context.Context, tried map[int]bool) (*models.Proxy, 
 		var chosen *models.Proxy
 		eligible := 0
 		for _, p := range r.proxies {
+			bound := p.ID == boundID
+			// Comparing use order is far cheaper than checking eligibility, so rule
+			// out a proxy that cannot win first.
+			if !bound && !rt.Random && chosen != nil && r.lastUsed[p.ID] >= r.lastUsed[chosen.ID] {
+				continue
+			}
 			if tried[p.ID] || !rt.matches(p) || r.domainCD.IsCooled(p.ID, rt.host) || !available(p.ID) {
 				continue
 			}
-			if p.ID == boundID {
+			if bound {
 				return p, nil
 			}
 			eligible++
-			if rt.Random {
-				if rand.IntN(eligible) == 0 {
-					chosen = p
-				}
-			} else if chosen == nil || r.lastUsed[p.ID] < r.lastUsed[chosen.ID] {
+			if !rt.Random || rand.IntN(eligible) == 0 {
 				chosen = p
 			}
 		}
